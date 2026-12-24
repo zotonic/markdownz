@@ -159,23 +159,26 @@ rule_link(_, _) ->
 %% label is being parsed, the first link found in it settles the outcome of every
 %% label around that link.
 link_children(Label, State) ->
-    LinkedLabels = maps:get(markdownz_linked_labels, State, #{}),
-    case maps:is_key(Label, LinkedLabels) of
-        true -> has_link(#{}, State);
-        false ->
+    case State of
+        #{markdownz_linked_labels := #{Label := _}} ->
+            has_link(#{}, State);
+        #{} ->
             try parse(Label, State#{markdownz_in_label => true}) of
                 {Children, _} ->
                     case contains_link(Children) of
                         true -> has_link(#{Label => true}, State);
-                        false when is_map_key(markdownz_in_label, State) ->
-                            throw({markdownz_has_link, #{}});
-                        false -> {ok, Children}
+                        false -> is_link(Children, State)
                     end
             catch
                 throw:{markdownz_has_link, Labels} ->
                     has_link(Labels#{Label => true}, State)
             end
     end.
+
+is_link(_Children, #{markdownz_in_label := true}) ->
+    throw({markdownz_has_link, #{}});
+is_link(Children, _State) ->
+    {ok, Children}.
 
 has_link(Labels, #{markdownz_in_label := true}) ->
     throw({markdownz_has_link, Labels});
