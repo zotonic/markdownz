@@ -138,6 +138,21 @@ table_test() ->
           "<td align=\"left\">CcC</td></tr></tbody></table>"/utf8>>,
         markdownz:to_binary(Markdown)).
 
+backslash_before_non_ascii_test() ->
+    ?assertEqual(
+        <<"<p><a href=\"%5C%C3%A9\">a</a></p>">>,
+        markdownz:to_binary(<<"[a](\\é)"/utf8>>)),
+    ?assertEqual(
+        <<"<p><a href=\"b\" title=\"\\é\">a</a></p>"/utf8>>,
+        markdownz:to_binary(<<"[a](b \"\\é\")"/utf8>>)),
+    ?assertMatch(
+        {_, _},
+        binary:match(markdownz:to_binary(<<"~~~ \\é\nx\n~~~\n"/utf8>>),
+            <<"\\é"/utf8>>)),
+    %% U+0121 shares its low byte with `!`.
+    ?assertEqual(
+        <<"<p>\\ġ</p>"/utf8>>, markdownz:to_binary(<<"\\ġ"/utf8>>)).
+
 fenced_code_test() ->
     Markdown = <<"```html\nThis is <code>foo</code>!\n```">>,
     ?assertEqual(

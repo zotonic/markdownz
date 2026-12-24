@@ -1415,14 +1415,16 @@ unescape_punctuation(Bin) ->
 
 unescape_punctuation(<<>>, Acc) ->
     iolist_to_binary(lists:reverse(Acc));
-unescape_punctuation(<<$\\, Char, Rest/binary>>, Acc) ->
+unescape_punctuation(<<$\\, Char/utf8, Rest/binary>>, Acc) ->
     case is_escapable(Char) of
         true -> unescape_punctuation(Rest, [<<Char>> | Acc]);
-        false -> unescape_punctuation(Rest, [<<$\\, Char>> | Acc])
+        false -> unescape_punctuation(Rest, [<<$\\, Char/utf8>> | Acc])
     end;
 unescape_punctuation(<<Char/utf8, Rest/binary>>, Acc) ->
     unescape_punctuation(Rest, [<<Char/utf8>> | Acc]).
 
+is_escapable(Char) when Char > 127 ->
+    false;
 is_escapable(Char) ->
     binary:match(<<"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~">>, <<Char>>) =/= nomatch.
 
