@@ -27,7 +27,7 @@
 
 -type html_element() :: markdownz:html_element().
 -type state() :: map().
--type result() :: nomatch | {ok, [html_element()], binary(), state()}.
+-type result() :: nomatch | {nomatch, state()} | {ok, [html_element()], binary(), state()}.
 
 -spec default_rules() -> markdownz_ruler:ruler().
 default_rules() ->
@@ -65,7 +65,8 @@ parse(Source, State) ->
 parse_loop(<<>>, State, _Rules, Acc) ->
     Nodes = merge_text(lists:reverse(Acc)),
     CleanState = maps:without(
-        [markdownz_emphasis_plan, markdownz_inline_offset], State),
+        [markdownz_emphasis_plan, markdownz_inline_offset,
+         markdownz_linked_labels], State),
     {normalize_break_spacing(Nodes), CleanState};
 parse_loop(Source, State, Rules, Acc) ->
     case run_rules(Rules, Source, State) of
@@ -87,6 +88,7 @@ run_rules([], _Source, _State) ->
 run_rules([#{handler := Handler} | Rest], Source, State) ->
     case call(Handler, Source, State) of
         nomatch -> run_rules(Rest, Source, State);
+        {nomatch, State1} -> run_rules(Rest, Source, State1);
         Result -> Result
     end.
 
@@ -114,7 +116,7 @@ rule_image(<<"![", Rest/binary>>, State) ->
                         true ->
                             Attrs = add_title([
                                 {<<"src">>, Destination},
-                                {<<"alt">>, plain_text(Label, State)}
+                                {<<"alt">>, image_text(Label, State)}
                             ], Title),
                             {ok, [{<<"img">>, Attrs, []}], Tail, State};
                         false -> nomatch
@@ -134,13 +136,12 @@ rule_link(<<$[, Rest/binary>>, State) ->
                 {ok, Destination, Title, Tail} ->
                     case safe_url(Destination, link) of
                         true ->
-                            {Children, _} = parse(Label, State),
-                            case contains_link(Children) of
-                                true -> nomatch;
-                                false ->
+                            case link_children(Label, State) of
+                                {ok, Children} ->
                                     Attrs = add_title(
                                         [{<<"href">>, Destination}], Title),
-                                    {ok, [{<<"a">>, Attrs, Children}], Tail, State}
+                                    {ok, [{<<"a">>, Attrs, Children}], Tail, State};
+                                NoMatch -> NoMatch
                             end;
                         false -> nomatch
                     end;
@@ -150,6 +151,40 @@ rule_link(<<$[, Rest/binary>>, State) ->
     end;
 rule_link(_, _) ->
     nomatch.
+
+%% A link cannot contain a link. When a label does, its text is parsed again with
+%% the opening bracket as text, and so is every label nested in it: unless their
+%% outcome is remembered, each level doubles the work. A label parses the same
+%% wherever it stands, so remember those holding a link by their text. While a
+%% label is being parsed, the first link found in it settles the outcome of every
+%% label around that link.
+link_children(Label, State) ->
+    case State of
+        #{markdownz_linked_labels := #{Label := _}} ->
+            has_link(#{}, State);
+        #{} ->
+            try parse(Label, State#{markdownz_in_label => true}) of
+                {Children, _} ->
+                    case contains_link(Children) of
+                        true -> has_link(#{Label => true}, State);
+                        false -> is_link(Children, State)
+                    end
+            catch
+                throw:{markdownz_has_link, Labels} ->
+                    has_link(Labels#{Label => true}, State)
+            end
+    end.
+
+is_link(_Children, #{markdownz_in_label := true}) ->
+    throw({markdownz_has_link, #{}});
+is_link(Children, _State) ->
+    {ok, Children}.
+
+has_link(Labels, #{markdownz_in_label := true}) ->
+    throw({markdownz_has_link, Labels});
+has_link(Labels, State) ->
+    LinkedLabels = maps:get(markdownz_linked_labels, State, #{}),
+    {nomatch, State#{markdownz_linked_labels => maps:merge(LinkedLabels, Labels)}}.
 
 -spec rule_autolink(binary(), state()) -> result().
 rule_autolink(<<$<, _/binary>> = Source, State) ->
@@ -837,8 +872,12 @@ contains_link([]) -> false.
 add_title(Attrs, undefined) -> Attrs;
 add_title(Attrs, Title) -> Attrs ++ [{<<"title">>, Title}].
 
+image_text(_Label, #{markdownz_extent_only := true}) -> <<>>;
+image_text(Label, State) -> plain_text(Label, State).
+
 plain_text(Label, State) ->
-    {Nodes, _} = parse(Label, State),
+    %% An image's description is text: a link in it is none of the label around.
+    {Nodes, _} = parse(Label, maps:remove(markdownz_in_label, State)),
     iolist_to_binary(plain_nodes(Nodes)).
 
 plain_nodes(Nodes) ->
