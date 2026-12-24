@@ -72,6 +72,8 @@ scan(Source, Position, Previous, Run, Index, State, Acc) ->
             <<Consumed:ConsumedLength/binary, _/binary>> = Source,
             scan(Rest, Position + ConsumedLength, last_codepoint(Consumed),
                 Run, Index, State, Acc);
+        {nomatch, State1} ->
+            scan_visible(Source, Position, Previous, Run, Index, State1, Acc);
         nomatch ->
             scan_visible(Source, Position, Previous, Run, Index, State, Acc)
     end.
@@ -115,7 +117,9 @@ add_run(Offset, Marker, Length, Position, Run, Index,
 opaque_rest(<<$\\, _/binary>> = Source, _Previous, State) ->
     builtin_rest(escape, rule_escape, Source, State);
 opaque_rest(<<"![", _/binary>> = Source, _Previous, State) ->
-    builtin_rest(image, rule_image, Source, State);
+    %% Only where the image ends matters here. Parsing its description too, which the
+    %% parser does again, would double the work for each image nested in another.
+    builtin_rest(image, rule_image, Source, State#{markdownz_extent_only => true});
 opaque_rest(<<$[, _/binary>> = Source, _Previous, State) ->
     builtin_rest(link, rule_link, Source, State);
 opaque_rest(<<$<, _/binary>> = Source, _Previous, State) ->
@@ -181,7 +185,7 @@ builtin_rest(Name, Function, Source, State) ->
     end.
 
 result_rest({ok, _Nodes, Rest, _State}) -> {ok, Rest};
-result_rest(nomatch) -> nomatch.
+result_rest(NoMatch) -> NoMatch.
 
 balance([]) ->
     [];
